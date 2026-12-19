@@ -1,5 +1,5 @@
 'use strict';
-const http=require('http'),fs=require('fs'),path=require('path');
+const http=require('http'),fs=require('fs'),path=require('path'),qr=require('qrcode'),wf=require('./workflow.cjs');
 const mode=process.env.DEMO_MODE==='wedding'?'wedding':'event';
 const wedding=mode==='wedding';
 const theme=wedding?{name:'EverAfter',event:'Amelia & Oliver',subtitle:'The Garden House • Wedding reception',date:'14 February 2027',total:120,checked:72,budget:25000,brand:'Wedding planner'}:{name:'EventOps',event:'Austin Innovators Summit',subtitle:'The Exchange • Corporate summit',date:'18 March 2027',total:240,checked:156,budget:52000,brand:'Event organizer'};
@@ -12,19 +12,21 @@ const vendors=wedding?[
 ];
 const taskSeed=wedding?[['Confirm final seating chart','Planner','09:00',true],['Brief ceremony officiant','Ceremony lead','11:00',true],['Confirm floral delivery','Florist','10:30',true],['Check accessibility and meals','Catering','12:00',true],['Send photography shot list','Photographer','13:00',false],['Confirm shuttle departure','Transport','15:00',false],['Cue bridal party entrance','Coordinator','16:00',false],['Prepare gift and card table','Coordinator','15:00',false]]:[['Confirm final guest list','Registration','07:00',true],['Brief check-in staff','Floor manager','07:30',true],['Complete AV test','AV lead','08:00',true],['Confirm exhibitor insurance','Vendor lead','08:30',false],['Check sponsor signage','Brand lead','09:00',true],['Confirm keynote speaker arrival','Stage manager','09:30',false],['Resolve stage power issue','AV lead','10:00',false],['Export end-of-day report','Event manager','17:30',false]];
 const timelines=wedding?[['10:00','Hair & makeup','Bridal suite'],['13:00','First look & portraits','Garden'],['15:00','Guest arrivals','Entrance'],['16:00','Ceremony','Garden'],['17:00','Cocktail hour','Terrace'],['18:00','Reception & dinner','Ballroom'],['19:30','First dance','Ballroom'],['22:00','Send-off','Entrance']]:[['07:30','Staff briefing','Lobby'],['08:30','Guest registration','Entrance'],['09:30','Opening keynote','Main stage'],['10:30','Breakout sessions','Hall B'],['12:00','Networking lunch','Terrace'],['14:00','Sponsor showcase','Exhibition hall'],['16:00','Panel discussion','Main stage'],['17:30','Close & reporting','Operations']];
-const statuses=['Scheduled','On site','Setting up','Ready','Blocked'];
+const statuses=['Scheduled','En route','On site','Setting up','Ready','Blocked'];
 const seed=()=>({revision:0,guests:Array.from({length:theme.total},(_,i)=>({id:'G'+String(i+1).padStart(3,'0'),name:first[i%first.length]+' '+last[Math.floor(i/2)%last.length],group:last[Math.floor(i/2)%last.length]+(wedding?' family':' group'),rsvp:i%13===0?'Pending':i%19===0?'Declined':'Accepted',table:Math.floor(i/(wedding?8:12))+1,meal:['Standard','Vegetarian','Vegan','Gluten-free'][i%11===0?1:i%17===0?2:i%23===0?3:0],vip:i%17===0,checked:i<theme.checked,time:i<theme.checked?new Date(Date.now()-((theme.checked-i)*58*1000)).toISOString():null})),vendors:vendors.map((v,i)=>({id:i+1,name:v[0],category:v[1],status:v[2],note:v[3],arrival:v[4],zone:v[5],cost:v[6]})),tasks:taskSeed.map((t,i)=>({id:i+1,title:t[0],owner:t[1],due:t[2],done:t[3]})),timeline:timelines.map((t,i)=>({id:i+1,time:t[0],title:t[1],zone:t[2],done:i<2})),messages:[{author:'Event lead',text:wedding?'Welcome team! Please confirm final ceremony setup.':'Registration stations are open. Flag any guest list issues here.',time:new Date().toISOString()},{author:'Catering',text:'Meal and allergy list confirmed.',time:new Date().toISOString()}],activity:[{text:'Demo initialized',time:new Date().toISOString()}]});
-let state=seed();
+let state=wf.init(seed(),theme,wedding);
+setInterval(()=>wf.tick(state),5000).unref();
 const good=(s,m=120)=>typeof s==='string'&&s.trim().length>0&&s.length<=m;
-const add=(text)=>{state.activity.unshift({text,time:new Date().toISOString()});state.activity=state.activity.slice(0,100);state.revision++};
+const add=(text)=>wf.record(state,text);
 const change=(a)=>{
- if(a.action==='reset'){state=seed();return}
- if(a.action==='check'){let g=state.guests.find(g=>g.id===a.id);if(!g||typeof a.checked!=='boolean')throw Error('Invalid guest');if(g.checked===a.checked)return;g.checked=a.checked;g.time=a.checked?new Date().toISOString():null;add(g.name+(g.checked?' checked in':' check-in undone'));return}
- if(a.action==='guest'){if(!good(a.name,80)||!good(a.group,80)||state.guests.length>=500)throw Error('Enter a guest and group');const id='G'+String(state.guests.length+1).padStart(3,'0');state.guests.push({id,name:a.name.trim(),group:a.group.trim(),rsvp:'Accepted',table:0,meal:'Standard',vip:false,checked:false,time:null});add('Guest added: '+a.name.trim());return}
- if(a.action==='guestdetail'){let g=state.guests.find(g=>g.id===a.id);if(!g||!['Accepted','Pending','Declined'].includes(a.rsvp)||!['Standard','Vegetarian','Vegan','Gluten-free'].includes(a.meal)||!Number.isInteger(a.table)||a.table<0||a.table>60)throw Error('Invalid guest details');Object.assign(g,{rsvp:a.rsvp,meal:a.meal,table:a.table});add('Updated guest details: '+g.name);return}
- if(a.action==='vendor'){let v=state.vendors.find(v=>v.id===a.id);if(!v||!statuses.includes(a.status)||!good(a.note,220))throw Error('Invalid vendor update');v.status=a.status;v.note=a.note.trim();add(v.name+' marked '+v.status);return}
+ if(a.action==='reset'){state=wf.init(seed(),theme,wedding);return}
+ const wfResult=wf.apply(state,a);if(wfResult.handled)return wfResult.result;
+ if(a.action==='check'){let g=state.guests.find(g=>g.id===a.id);if(!g||typeof a.checked!=='boolean')throw Error('Invalid guest');if(g.checked===a.checked)return;g.checked=a.checked;g.time=a.checked?new Date(wf.demoNow(state)).toISOString():null;g.arrivalSource=a.checked?'Staff override':null;g.arrivalEvidence=null;add(g.name+(g.checked?' checked in':' check-in undone'));return}
+ if(a.action==='guest'){if(!good(a.name,80)||!good(a.group,80)||state.guests.length>=500)throw Error('Enter a guest and group');const id='G'+String(state.guests.length+1).padStart(3,'0');state.guests.push(wf.sampleGuest(state,{id,name:a.name.trim(),group:a.group.trim(),rsvp:'Accepted',table:0,meal:'Standard',vip:false,checked:false,time:null},state.guests.length));add('Guest added: '+a.name.trim());return}
+ if(a.action==='guestdetail'){let g=state.guests.find(g=>g.id===a.id);if(!g||!['Accepted','Pending','Declined'].includes(a.rsvp)||!wf.allowedMeals.includes(a.meal)||!Number.isInteger(a.table)||a.table<0||a.table>60)throw Error('Invalid guest details');Object.assign(g,{rsvp:a.rsvp,meal:a.meal,table:a.table});add('Updated guest details: '+g.name);return}
+ if(a.action==='vendor'){let v=state.vendors.find(v=>v.id===a.id);if(!v||!statuses.includes(a.status)||!good(a.note,220))throw Error('Invalid vendor update');v.status=a.status;v.note=a.note.trim();if(a.status==='Ready'){v.setupCompletedAt=new Date(wf.demoNow(state)).toISOString();v.setupLate=false;v.travelRisk=false}add(v.name+' marked '+v.status);return}
  if(a.action==='task'||a.action==='timeline'){let row=state[a.action==='task'?'tasks':'timeline'].find(t=>t.id===a.id);if(!row||typeof a.done!=='boolean')throw Error('Invalid item');row.done=a.done;add(row.title+(a.done?' completed':' reopened'));return}
- if(a.action==='chat'){if(!good(a.author,40)||!good(a.text,220))throw Error('Enter a name and message');state.messages.push({author:a.author.trim(),text:a.text.trim(),time:new Date().toISOString()});state.messages=state.messages.slice(-100);add('Team message posted');return}
+ if(a.action==='chat'){if(!good(a.author,40)||!good(a.text,220))throw Error('Enter a name and message');state.messages.push({author:a.author.trim(),text:a.text.trim(),time:new Date(wf.demoNow(state)).toISOString()});state.messages=state.messages.slice(-100);add('Team message posted');return}
  if(a.action==='cost'){let v=state.vendors.find(v=>v.id===a.id);if(!v||!Number.isFinite(a.cost)||a.cost<0||a.cost>1000000)throw Error('Invalid amount');v.cost=a.cost;add(v.name+' cost updated');return}
  throw Error('Invalid action')
 };
@@ -34,9 +36,10 @@ const server=http.createServer(async(req,res)=>{
  const respond=(status,obj)=>{res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(obj))};
  const url=new URL(req.url,'http://localhost');
  if(url.pathname==='/healthz')return respond(200,{ok:true,mode});
- if(url.pathname==='/api/state'&&req.method==='GET')return respond(200,{theme,mode,state});
- if(url.pathname==='/api/action'&&req.method==='POST'){let body='';try{for await(const ch of req){body+=ch;if(body.length>4096)throw Error('Request too large')};change(JSON.parse(body));return respond(200,{theme,mode,state})}catch(e){return respond(400,{error:e.message})}}
- const files={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};const f=files[url.pathname];if(!f)return respond(404,{error:'Not found'});
+ if(url.pathname==='/api/state'&&req.method==='GET')return respond(200,{theme,mode,state:wf.snapshot(state)});
+ if(url.pathname==='/api/qr'&&req.method==='GET'){let entry=wf.ticket(state,url.searchParams.get('token'));if(!entry||!entry.record.ticketIssued)return respond(404,{error:'Ticket not issued'});try{let png=await qr.toBuffer('EO1:'+entry.kind+':'+entry.record.token,{width:330,margin:2,errorCorrectionLevel:'M'});res.writeHead(200,{'Content-Type':'image/png'});return res.end(png)}catch(e){return respond(500,{error:'QR generation failed'})}}
+ if(url.pathname==='/api/action'&&req.method==='POST'){let body='';try{for await(const ch of req){body+=ch;if(body.length>250000)throw Error('Request too large')};let result=change(JSON.parse(body));return respond(200,{theme,mode,state:wf.snapshot(state),result})}catch(e){return respond(400,{error:e.message})}}
+ const files={'/':'index.html','/ticket':'index.html','/app.js':'app.js','/workflows.js':'workflows.js','/jsqr.js':'node_modules/jsqr/dist/jsQR.js','/style.css':'style.css'};const f=files[url.pathname];if(!f)return respond(404,{error:'Not found'});
  res.writeHead(200,{'Content-Type':f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':'text/html; charset=utf-8'});res.end(fs.readFileSync(path.join(__dirname,f)));
 });
 server.listen(port,'0.0.0.0',()=>console.log('EventOps '+mode+' demo listening on '+port));
