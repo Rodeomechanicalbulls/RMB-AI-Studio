@@ -1,1 +1,1 @@
-{"name":"eventops-sample","version":"1.0.0","private":true,"scripts":{"start":"node server.js","build":"node --check server.js"},"engines":{"node":">=20"}}
+{"name":"eventops-sample","version":"1.0.0","private":true,"scripts":{"start":"node server.js","build":"npm ci --omit=dev --no-audit --no-fund && node --check server.js && node --check workflow.cjs && node --check app.js && node --check workflows.js"},"engines":{"node":">=20"},"dependencies":{"jsqr":"^1.4.0","qrcode":"^1.5.4"}}
