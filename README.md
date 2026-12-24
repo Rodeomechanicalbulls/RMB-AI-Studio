@@ -1,3 +1,2 @@
-# RMB AI Studio
-
-AI-powered software for automatically creating viral short-form videos from mechanical bull rides.
+# Épicure EventOps — public demonstration
+This isolated demo is for evaluation with fictional data only. It does not send email, track GPS, process transactions or integrate POS. A single Node service serves the static client and a local SQLite demo state. Free hosting is ephemeral and may cold-start; state can be reset from the UI or when the host restarts. No production data or credentials. Source components in src/ are provided for maintenance; public app.js and model.mjs are compiled from these on the deployment preparation machine.
